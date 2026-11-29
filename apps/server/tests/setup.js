@@ -18,7 +18,8 @@ vi.mock('../config/daily.js', async (importOriginal) => ({
   ...(await importOriginal()),
   ensureRoom: vi.fn().mockResolvedValue('https://test-domain.daily.co/room'),
   createMeetingToken: vi.fn().mockResolvedValue('meeting-token'),
-  deleteRoom: vi.fn().mockResolvedValue(undefined)
+  deleteRoom: vi.fn().mockResolvedValue(undefined),
+  getMonthlyParticipantMinutes: vi.fn().mockResolvedValue(0)
 }));
 
 vi.mock('../utils/email.js', () => ({

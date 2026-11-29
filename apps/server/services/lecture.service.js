@@ -4,7 +4,15 @@ import Enrollment from '../models/enrollment.model.js';
 import User from '../models/user.model.js';
 import AppError from '../utils/AppError.js';
 import { queueRecordingReadyEmails } from '../queues/email.queue.js';
-import { getDailyConfig, liveRoomName, ensureRoom, createMeetingToken, deleteRoom } from '../config/daily.js';
+import {
+  getDailyConfig,
+  getLiveClassLimits,
+  getMonthlyParticipantMinutes,
+  liveRoomName,
+  ensureRoom,
+  createMeetingToken,
+  deleteRoom
+} from '../config/daily.js';
 import {
   getCloudinaryConfig,
   buildRecordingUploadParams,
@@ -186,9 +194,40 @@ export const completeRecordingUpload = async ({ publicId, secureUrl, durationSec
 
 // -- Live class (Daily.co) ----------------------------------------------------
 
-const ROOM_TTL_SECONDS = 4 * 60 * 60;
-const TOKEN_TTL_SECONDS = 4 * 60 * 60;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+// Daily usage is looked up at most once a minute; a burst of "Start class"
+// clicks shouldn't each cost an API round trip.
+const USAGE_CACHE_MS = 60 * 1000;
+let usageCache = { at: 0, minutes: 0 };
+export const resetLiveUsageCache = () => {
+  usageCache = { at: 0, minutes: 0 };
+};
+
+// Refuses to open a new live class once this month's Daily usage is within
+// the reserve of the free allowance. If Daily can't be asked, the class is not
+// started either: an unknown usage must not turn into an unexpected bill.
+const assertLiveMinutesAvailable = async (config) => {
+  const { freeMinutes, reserveMinutes } = getLiveClassLimits();
+  let used = usageCache.minutes;
+  if (Date.now() - usageCache.at > USAGE_CACHE_MS) {
+    try {
+      used = await getMonthlyParticipantMinutes(config);
+      usageCache = { at: Date.now(), minutes: used };
+    } catch {
+      throw new AppError(
+        "Couldn't check this month's live-class minutes right now, so the class was not started. Please try again in a minute.",
+        503
+      );
+    }
+  }
+  if (used >= freeMinutes - reserveMinutes) {
+    throw new AppError(
+      `Live classes are paused: this month's free video minutes are used up (${used} of ${freeMinutes}). They reset on the 1st of next month.`,
+      403
+    );
+  }
+};
 
 const requireDaily = () => {
   const config = getDailyConfig();
@@ -212,7 +251,7 @@ const issueJoin = async ({ config, lecture, user, isOwner }) => {
     userId: String(user.id),
     userName: user.name,
     isOwner,
-    expiresAtSeconds: nowSeconds() + TOKEN_TTL_SECONDS
+    expiresAtSeconds: nowSeconds() + getLiveClassLimits().maxClassMinutes * 60
   });
   return { roomUrl, token, isOwner };
 };
@@ -223,7 +262,14 @@ export const startLiveClass = async ({ lectureId, organizationId, user }) => {
   const cohort = await findCohortOrFail({ cohortId: lecture.cohortId, organizationId });
   assertCanManageCohort(cohort, user);
 
-  await ensureRoom(config, liveRoomName(lecture._id), nowSeconds() + ROOM_TTL_SECONDS);
+  // Re-entering a class that is already running isn't a new class, so it isn't
+  // re-checked against the monthly allowance.
+  if (lecture.liveStatus !== 'live') await assertLiveMinutesAvailable(config);
+
+  const { maxParticipants, maxClassMinutes } = getLiveClassLimits();
+  await ensureRoom(config, liveRoomName(lecture._id), nowSeconds() + maxClassMinutes * 60, {
+    maxParticipants
+  });
   lecture.liveStatus = 'live';
   await lecture.save();
 

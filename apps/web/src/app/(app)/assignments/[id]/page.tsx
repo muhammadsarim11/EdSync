@@ -278,8 +278,13 @@ function SubmissionsTable({
             <TableBody>
               {submissions.map((submission) => (
                 <TableRow key={submission.id}>
-                  <TableCell className="font-medium">
-                    {submission.student?.name} ({submission.student?.email})
+                  <TableCell>
+                    <div className="font-medium">
+                      {submission.student?.name}
+                    </div>
+                    <div className="text-muted-foreground text-xs">
+                      {submission.student?.email}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <a

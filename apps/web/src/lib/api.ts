@@ -318,6 +318,18 @@ export const createLecture = (
 export const getLecture = (id: string) =>
   request<{ status: "success"; data: { lecture: Lecture } }>(`/lectures/${id}`);
 
+export const updateLecture = (
+  id: string,
+  input: { videoUrl?: string; resourceUrl?: string },
+) =>
+  request<{ status: "success"; data: { lecture: Lecture } }>(
+    `/lectures/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
+
 export const deleteLecture = (id: string) =>
   request<{ status: "success"; message: string }>(`/lectures/${id}`, {
     method: "DELETE",
@@ -362,10 +374,25 @@ export function uploadRecordingToCloudinary(
       if (e.lengthComputable)
         onProgress(Math.round((e.loaded / e.total) * 100));
     };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error("Upload failed. Please try again."));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      // Cloudinary explains rejections as { error: { message } }.
+      let reason = "";
+      try {
+        reason = JSON.parse(xhr.responseText)?.error?.message ?? "";
+      } catch {
+        // not JSON - fall through to the generic message
+      }
+      reject(
+        new Error(
+          /file size too large/i.test(reason)
+            ? "This video is too large for the free plan (100 MB max). Upload a shorter or compressed file, or put it on YouTube (unlisted) and add the link as the lecture's video."
+            : reason
+              ? `Upload failed: ${reason}`
+              : "Upload failed. Please try again.",
+        ),
+      );
+    };
     xhr.onerror = () => reject(new Error("Network error during upload."));
     xhr.send(form);
   });

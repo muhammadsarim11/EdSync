@@ -137,6 +137,9 @@ export const createRecordingUploadSignature = async ({ lectureId, organizationId
   const lecture = await findLectureOrFail({ lectureId, organizationId });
   const cohort = await findCohortOrFail({ cohortId: lecture.cohortId, organizationId });
   assertCanManageCohort(cohort, user);
+  if (lecture.liveStatus === 'live') {
+    throw new AppError('End the live class before uploading its recording.', 409);
+  }
 
   const upload = buildRecordingUploadParams({
     organizationId: String(lecture.organizationId),
@@ -144,8 +147,13 @@ export const createRecordingUploadSignature = async ({ lectureId, organizationId
     config
   });
 
-  lecture.recordingStatus = 'pending';
-  await lecture.save();
+  // Replacing an existing recording keeps the current one watchable until the
+  // new upload finishes processing (the webhook swaps the URL) - and if the
+  // new upload never arrives, students don't lose the old one.
+  if (lecture.recordingStatus !== 'ready') {
+    lecture.recordingStatus = 'pending';
+    await lecture.save();
+  }
 
   return { statusCode: 200, payload: { status: 'success', data: { upload } } };
 };
@@ -165,7 +173,22 @@ export const completeRecordingUpload = async ({ publicId, secureUrl, durationSec
     { $set: set },
     { new: true }
   );
-  if (!lecture) return { handled: false };
+  if (!lecture) {
+    // Already ready: either a retried delivery of the same upload (same URL -
+    // nothing to do) or a replacement recording (new versioned URL - swap it
+    // in, but students were already told about this lecture's recording).
+    const replaced = await Lecture.findOneAndUpdate(
+      {
+        _id: parsed.lectureId,
+        organizationId: parsed.organizationId,
+        recordingStatus: 'ready',
+        recordingUrl: { $ne: secureUrl }
+      },
+      { $set: set },
+      { new: true }
+    );
+    return replaced ? { handled: true, lecture: replaced, replaced: true } : { handled: false };
+  }
 
   const enrollments = await Enrollment.find({ cohortId: lecture.cohortId, status: 'Active' }).select(
     'studentId'

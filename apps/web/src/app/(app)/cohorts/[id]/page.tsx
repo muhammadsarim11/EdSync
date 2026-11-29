@@ -568,7 +568,7 @@ function ModuleCard({
 
   return (
     <Card>
-      <CardHeader className="flex items-center justify-between">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle className="text-base">
           {orderIndex}. {title}
         </CardTitle>
@@ -599,13 +599,13 @@ function ModuleCard({
             {lectures.map((lecture) => (
               <li
                 key={lecture.id}
-                className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-sm"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <Badge variant="secondary">{lecture.type}</Badge>
-                  <span>{lecture.title}</span>
+                  <span className="break-words">{lecture.title}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {lecture.type === "Live" ? (
                     <LiveClassLink lecture={lecture} canManage={canManage} />
                   ) : (

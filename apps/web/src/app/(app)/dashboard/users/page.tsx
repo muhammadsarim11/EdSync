@@ -66,6 +66,7 @@ function UsersTable() {
       <CardContent className="flex flex-col gap-4">
         <div className="flex gap-2">
           <Select
+            items={ROLE_LABELS}
             value={role}
             onValueChange={(value) => setRole(value as Role | "all")}
           >
@@ -81,6 +82,7 @@ function UsersTable() {
           </Select>
 
           <Select
+            items={STATUS_LABELS}
             value={status}
             onValueChange={(value) =>
               setStatus(value as "active" | "suspended" | "all")
@@ -157,6 +159,18 @@ function UsersTable() {
     </Card>
   );
 }
+
+const ROLE_LABELS = {
+  all: "All roles",
+  InstituteAdmin: "InstituteAdmin",
+  Instructor: "Instructor",
+  Student: "Student",
+};
+const STATUS_LABELS = {
+  all: "All statuses",
+  active: "Active",
+  suspended: "Suspended",
+};
 
 export default function UsersPage() {
   return (

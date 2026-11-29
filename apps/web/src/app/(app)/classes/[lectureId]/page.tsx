@@ -29,9 +29,15 @@ export default function LiveClassPage() {
   const lectureQuery = useQuery({
     queryKey: ["lecture", lectureId],
     queryFn: () => getLecture(lectureId),
-    // Students waiting for the instructor to start: check again every 10s.
-    refetchInterval: (query) =>
-      query.state.data?.data.lecture.liveStatus === "live" ? false : 10_000,
+    // Before the class: check every 10s for the instructor starting it.
+    // During the class: keep checking (every 15s) so everyone sees it end -
+    // the call itself lives in Daily's iframe, which doesn't tell this page.
+    // Once it has ended there is nothing left to wait for.
+    refetchInterval: (query) => {
+      const status = query.state.data?.data.lecture.liveStatus;
+      if (status === "ended") return false;
+      return status === "live" ? 15_000 : 10_000;
+    },
   });
   const lecture = lectureQuery.data?.data.lecture;
 

@@ -94,9 +94,9 @@ function SettingsForm() {
             </Alert>
           )}
           {saved && (
-            <Alert>
-              <AlertDescription>Saved.</AlertDescription>
-            </Alert>
+            <p role="status" className="text-sm font-medium text-emerald-600">
+              Changes saved.
+            </p>
           )}
 
           <FormField

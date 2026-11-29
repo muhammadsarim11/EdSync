@@ -45,7 +45,13 @@ export const assertCanViewCohort = async (cohort, user) => {
     assertCanManageCohort(cohort, user);
     return;
   }
-  const enrollment = await Enrollment.findOne({ cohortId: cohort._id, studentId: user.id });
+  // A Dropped enrollment no longer grants access; Active and Completed do
+  // (a student who finished a course can still revisit its material).
+  const enrollment = await Enrollment.findOne({
+    cohortId: cohort._id,
+    studentId: user.id,
+    status: { $ne: 'Dropped' }
+  });
   if (!enrollment) {
     throw new AppError('Cohort not found.', 404);
   }
@@ -58,7 +64,11 @@ const visibilityFilter = async (organizationId, user) => {
   if (user.role === 'Instructor') {
     return { organizationId, instructorId: user.id };
   }
-  const enrollments = await Enrollment.find({ organizationId, studentId: user.id }).select('cohortId');
+  const enrollments = await Enrollment.find({
+    organizationId,
+    studentId: user.id,
+    status: { $ne: 'Dropped' }
+  }).select('cohortId');
   return { organizationId, _id: { $in: enrollments.map((e) => e.cohortId) } };
 };
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import app from '../app.js';
+import Enrollment from '../models/enrollment.model.js';
 import { createVerifiedOrgAdmin, inviteAndRegister, createCohortWithInstructor } from './helpers.js';
 
 describe('POST /api/v1/cohorts/:cohortId/enrollments', () => {
@@ -139,5 +140,33 @@ describe('DELETE /api/v1/enrollments/:id', () => {
 
     const res = await request(app).delete(`/api/v1/enrollments/${enrollmentId}`).set('Cookie', adminB.cookie);
     expect(res.status).toBe(404);
+  });
+});
+
+describe('enrollment status and cohort access', () => {
+  const setStatus = (cohortId, studentId, status) =>
+    Enrollment.updateOne({ cohortId, studentId }, { $set: { status } });
+
+  it('stops a Dropped student from seeing the cohort, but keeps access for a Completed one', async () => {
+    const admin = await createVerifiedOrgAdmin();
+    const { cohortId } = await createCohortWithInstructor(admin);
+    const student = await inviteAndRegister(admin, { email: 'student@example.com', role: 'Student' });
+    await request(app)
+      .post(`/api/v1/cohorts/${cohortId}/enrollments`)
+      .set('Cookie', admin.cookie)
+      .send({ studentIds: [student.userId] });
+
+    const view = () => request(app).get(`/api/v1/cohorts/${cohortId}`).set('Cookie', student.cookie);
+    const list = () => request(app).get('/api/v1/cohorts').set('Cookie', student.cookie);
+
+    expect((await view()).status).toBe(200);
+
+    await setStatus(cohortId, student.userId, 'Completed');
+    expect((await view()).status).toBe(200);
+    expect((await list()).body.results).toBe(1);
+
+    await setStatus(cohortId, student.userId, 'Dropped');
+    expect((await view()).status).toBe(404);
+    expect((await list()).body.results).toBe(0);
   });
 });

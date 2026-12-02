@@ -16,10 +16,13 @@ import questionRoutes from './routes/question.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/error.middleware.js';
-import { generalLimiter, sanitizeInput } from './middlewares/security.middleware.js';
+import { generalLimiter, sanitizeInput, getTrustProxy } from './middlewares/security.middleware.js';
 import { requestLogger } from './middlewares/requestLogger.middleware.js';
 
 const app = express();
+
+// Real visitor IPs behind the hosting proxy (see getTrustProxy).
+app.set('trust proxy', getTrustProxy());
 
 app.use(requestLogger);
 app.use(helmet());

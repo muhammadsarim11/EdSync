@@ -32,6 +32,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  MAX_RECORDING_BYTES,
+  formatMegabytes,
+  isHttpUrl,
+  toEmbedUrl,
+} from "@/lib/media";
+import {
   Table,
   TableBody,
   TableCell,
@@ -55,6 +61,7 @@ import {
   listUsers,
   removeEnrollment,
   updateCohort,
+  updateLecture,
   uploadRecordingToCloudinary,
   type Cohort,
   type Lecture,
@@ -441,6 +448,13 @@ function RecordingControls({
 
   const onFile = async (file: File) => {
     setError(null);
+    if (file.size > MAX_RECORDING_BYTES) {
+      setError(
+        `This file is ${formatMegabytes(file.size)}; the limit is 100 MB. Upload a shorter or compressed file, or put it on YouTube (unlisted) and add it with Edit links.`,
+      );
+      if (fileInput.current) fileInput.current.value = "";
+      return;
+    }
     setProgress(0);
     try {
       const { data } = await getRecordingUploadSignature(lecture.id);
@@ -459,7 +473,7 @@ function RecordingControls({
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {lecture.recordingStatus === "ready" && (
         <Dialog>
           <DialogTrigger render={<Button size="sm" variant="outline" />}>
@@ -507,8 +521,176 @@ function RecordingControls({
           </Button>
         </>
       )}
-      {error && <span className="text-destructive text-xs">{error}</span>}
+      {error && (
+        <span role="alert" className="text-destructive basis-full text-xs">
+          {error}
+        </span>
+      )}
     </div>
+  );
+}
+
+// -- Lecture video / resource links ----------------------------------------
+
+// The lecture's own video link (YouTube, Google Drive, Vimeo play inside
+// EdSync; any other link opens in a new tab) and its resources link.
+function LectureMedia({ lecture }: { lecture: Lecture }) {
+  const embed = toEmbedUrl(lecture.videoUrl);
+  const linkClass =
+    "text-muted-foreground text-sm underline underline-offset-4";
+
+  return (
+    <>
+      {embed ? (
+        <Dialog>
+          <DialogTrigger render={<Button size="sm" variant="outline" />}>
+            Watch video
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>{lecture.title}</DialogTitle>
+              <DialogDescription>Lecture video</DialogDescription>
+            </DialogHeader>
+            <div className="aspect-video w-full overflow-hidden rounded-lg bg-black">
+              <iframe
+                title={`${lecture.title} video`}
+                src={embed}
+                className="size-full"
+                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        isHttpUrl(lecture.videoUrl) && (
+          <a
+            href={lecture.videoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            Video ↗
+          </a>
+        )
+      )}
+      {isHttpUrl(lecture.resourceUrl) && (
+        <a
+          href={lecture.resourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          Resources ↗
+        </a>
+      )}
+    </>
+  );
+}
+
+// Lets the instructor add or change a lecture's video/resources link after
+// it was created - e.g. the YouTube link of a class recorded elsewhere.
+function EditLectureLinksDialog({ lecture }: { lecture: Lecture }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [videoUrl, setVideoUrl] = useState(lecture.videoUrl ?? "");
+  const [resourceUrl, setResourceUrl] = useState(lecture.resourceUrl ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  const save = useMutation({
+    mutationFn: () =>
+      updateLecture(lecture.id, {
+        videoUrl: videoUrl.trim(),
+        resourceUrl: resourceUrl.trim(),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["lectures", lecture.moduleId],
+      });
+      setOpen(false);
+    },
+    onError: (err) =>
+      setError(err instanceof Error ? err.message : "Could not save."),
+  });
+
+  const invalid = (v: string) => v.trim() !== "" && !isHttpUrl(v.trim());
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setVideoUrl(lecture.videoUrl ?? "");
+          setResourceUrl(lecture.resourceUrl ?? "");
+          setError(null);
+        }
+      }}
+    >
+      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+        Edit links
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Lecture links</DialogTitle>
+          <DialogDescription>
+            YouTube (unlisted), Google Drive and Vimeo videos play inside
+            EdSync. Any other link opens in a new tab.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (invalid(videoUrl) || invalid(resourceUrl)) return;
+            setError(null);
+            save.mutate();
+          }}
+        >
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <FormField
+            label="Video URL"
+            htmlFor={`video-${lecture.id}`}
+            error={
+              invalid(videoUrl)
+                ? "Enter a full link starting with https://"
+                : undefined
+            }
+          >
+            <Input
+              id={`video-${lecture.id}`}
+              placeholder="https://youtu.be/…"
+              value={videoUrl}
+              onChange={(e) => setVideoUrl(e.target.value)}
+            />
+          </FormField>
+          <FormField
+            label="Resource URL"
+            htmlFor={`resource-${lecture.id}`}
+            error={
+              invalid(resourceUrl)
+                ? "Enter a full link starting with https://"
+                : undefined
+            }
+          >
+            <Input
+              id={`resource-${lecture.id}`}
+              placeholder="https://drive.google.com/…"
+              value={resourceUrl}
+              onChange={(e) => setResourceUrl(e.target.value)}
+            />
+          </FormField>
+          <Button type="submit" disabled={save.isPending} className="w-full">
+            {save.isPending ? "Saving…" : "Save links"}
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -606,14 +788,24 @@ function ModuleCard({
                   <span className="break-words">{lecture.title}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {lecture.type === "Live" ? (
+                  <LectureMedia lecture={lecture} />
+                  {lecture.type === "Live" && (
                     <LiveClassLink lecture={lecture} canManage={canManage} />
-                  ) : (
+                  )}
+                  {/* A Live lecture can get its recording once the class has ended. */}
+                  {(lecture.type === "Recorded" ||
+                    lecture.liveStatus === "ended" ||
+                    lecture.recordingStatus === "ready") && (
                     <RecordingControls
                       lecture={lecture}
-                      canManage={canManage}
+                      canManage={
+                        canManage &&
+                        (lecture.type === "Recorded" ||
+                          lecture.liveStatus === "ended")
+                      }
                     />
                   )}
+                  {canManage && <EditLectureLinksDialog lecture={lecture} />}
                   <Link
                     href={`/lectures/${lecture.id}/assignments`}
                     className="text-muted-foreground text-sm underline underline-offset-4"

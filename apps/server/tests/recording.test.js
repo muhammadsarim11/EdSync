@@ -133,3 +133,102 @@ describe('POST /api/v1/webhooks/cloudinary', () => {
     expect(sendRecordingReadyEmail).not.toHaveBeenCalled();
   });
 });
+
+describe('recordings for students', () => {
+  const sign = (lectureId, cookie) =>
+    request(app).post(`/api/v1/lectures/${lectureId}/recording/signature`).set('Cookie', cookie);
+  const getLecture = async (lectureId, cookie) =>
+    (await request(app).get(`/api/v1/lectures/${lectureId}`).set('Cookie', cookie)).body.data.lecture;
+
+  it('replacing a recording keeps the old one watchable, swaps the URL, and does not re-email', async () => {
+    const { admin, cohortId, instructor, lectureId } = await setup();
+    const student = await inviteAndRegister(admin, { email: 'student@example.com', role: 'Student' });
+    await request(app)
+      .post(`/api/v1/cohorts/${cohortId}/enrollments`)
+      .set('Cookie', admin.cookie)
+      .send({ studentIds: [student.userId] });
+
+    await sign(lectureId, instructor.cookie);
+    await webhook(uploadPayload(admin.organizationId, lectureId));
+    expect(sendRecordingReadyEmail).toHaveBeenCalledTimes(1);
+
+    // Asking to replace it must not hide the current recording.
+    expect((await sign(lectureId, instructor.cookie)).status).toBe(200);
+    expect((await getLecture(lectureId, student.cookie)).recordingStatus).toBe('ready');
+
+    const newUrl = 'https://res.cloudinary.com/test-cloud/video/upload/v2/rec.mp4';
+    expect(
+      (await webhook(uploadPayload(admin.organizationId, lectureId, { secure_url: newUrl }))).status
+    ).toBe(200);
+    const after = await getLecture(lectureId, student.cookie);
+    expect(after.recordingStatus).toBe('ready');
+    expect(after.recordingUrl).toBe(newUrl);
+    expect(sendRecordingReadyEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a Live lecture get a recording once the class is over, but not while it is live', async () => {
+    const admin = await createVerifiedOrgAdmin();
+    const { cohortId, instructor } = await createCohortWithInstructor(admin);
+    const { lectureId } = await createLectureForCohort(cohortId, instructor.cookie, { type: 'Live' });
+
+    await request(app).post(`/api/v1/lectures/${lectureId}/live/start`).set('Cookie', instructor.cookie);
+    const during = await sign(lectureId, instructor.cookie);
+    expect(during.status).toBe(409);
+    expect(during.body.message).toMatch(/End the live class/);
+
+    await request(app).post(`/api/v1/lectures/${lectureId}/live/end`).set('Cookie', instructor.cookie);
+    expect((await sign(lectureId, instructor.cookie)).status).toBe(200);
+    await webhook(uploadPayload(admin.organizationId, lectureId));
+    const lecture = await getLecture(lectureId, instructor.cookie);
+    expect(lecture.recordingStatus).toBe('ready');
+    expect(lecture.liveStatus).toBe('ended');
+  });
+});
+
+describe('lecture video and resource links', () => {
+  const patch = (lectureId, cookie, body) =>
+    request(app).patch(`/api/v1/lectures/${lectureId}`).set('Cookie', cookie).send(body);
+
+  it('returns the links to enrolled students and lets the instructor change or clear them', async () => {
+    const { admin, cohortId, instructor, lectureId } = await setup();
+    const student = await inviteAndRegister(admin, { email: 'student@example.com', role: 'Student' });
+    await request(app)
+      .post(`/api/v1/cohorts/${cohortId}/enrollments`)
+      .set('Cookie', admin.cookie)
+      .send({ studentIds: [student.userId] });
+
+    const set = await patch(lectureId, instructor.cookie, {
+      videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+      resourceUrl: 'https://drive.google.com/file/d/abc123/view'
+    });
+    expect(set.status).toBe(200);
+
+    const seen = (await request(app).get(`/api/v1/lectures/${lectureId}`).set('Cookie', student.cookie)).body
+      .data.lecture;
+    expect(seen.videoUrl).toBe('https://youtu.be/dQw4w9WgXcQ');
+    expect(seen.resourceUrl).toBe('https://drive.google.com/file/d/abc123/view');
+
+    expect((await patch(lectureId, instructor.cookie, { videoUrl: '' })).status).toBe(200);
+    const cleared = (await request(app).get(`/api/v1/lectures/${lectureId}`).set('Cookie', student.cookie))
+      .body.data.lecture;
+    expect(cleared.videoUrl).toBeFalsy();
+  });
+
+  it('rejects links that are not full http(s) URLs', async () => {
+    const { instructor, lectureId } = await setup();
+    for (const videoUrl of ['javascript:alert(1)', 'example.com/video', 'ftp://files.example.com/a.mp4']) {
+      const res = await patch(lectureId, instructor.cookie, { videoUrl });
+      expect(res.status, videoUrl).toBe(400);
+    }
+  });
+
+  it('does not let a student change lecture links', async () => {
+    const { admin, cohortId, lectureId } = await setup();
+    const student = await inviteAndRegister(admin, { email: 'student@example.com', role: 'Student' });
+    await request(app)
+      .post(`/api/v1/cohorts/${cohortId}/enrollments`)
+      .set('Cookie', admin.cookie)
+      .send({ studentIds: [student.userId] });
+    expect((await patch(lectureId, student.cookie, { videoUrl: 'https://youtu.be/x' })).status).toBe(403);
+  });
+});

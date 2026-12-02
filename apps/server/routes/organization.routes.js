@@ -6,7 +6,7 @@ import {
   updateOrganization,
   getOrganizationDashboard
 } from '../controllers/organization.controller.js';
-import { authLimiter } from '../middlewares/security.middleware.js';
+import { authLimiter, lookupLimiter } from '../middlewares/security.middleware.js';
 import { validate, createOrganizationValidator } from '../middlewares/validators/auth.validators.js';
 import {
   lookupOrganizationValidator,
@@ -17,7 +17,7 @@ import { requireAuth, restrictTo } from '../middlewares/auth.middleware.js';
 const router = express.Router();
 
 router.post('/', authLimiter, createOrganizationValidator, validate, createOrganization);
-router.get('/lookup', authLimiter, lookupOrganizationValidator, validate, lookupOrganization);
+router.get('/lookup', lookupLimiter, lookupOrganizationValidator, validate, lookupOrganization);
 
 router.get('/me', requireAuth, getOrganization);
 router.patch(

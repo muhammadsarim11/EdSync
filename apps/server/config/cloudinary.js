@@ -40,28 +40,13 @@ export const signUploadParams = (params, apiSecret) => {
   return sha1(`${toSign}${apiSecret}`);
 };
 
-// Where Cloudinary should POST the "upload finished" webhook. Sent with each
-// signed upload, so the console's global Notification URL is not needed.
-// PUBLIC_API_URL wins; Render sets RENDER_EXTERNAL_URL on every web service.
-export const recordingWebhookUrl = (env = process.env) => {
-  const base = (env.PUBLIC_API_URL || env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-  return base ? `${base}/api/v1/webhooks/cloudinary` : null;
-};
-
-export const buildRecordingUploadParams = ({
-  organizationId,
-  lectureId,
-  config,
-  now = Date.now(),
-  notificationUrl = recordingWebhookUrl()
-}) => {
+export const buildRecordingUploadParams = ({ organizationId, lectureId, config, now = Date.now() }) => {
   const params = {
     invalidate: 'true',
     overwrite: 'true',
     public_id: recordingPublicId(organizationId, lectureId),
     timestamp: Math.floor(now / 1000)
   };
-  if (notificationUrl) params.notification_url = notificationUrl;
   return {
     uploadUrl: `https://api.cloudinary.com/v1_1/${config.cloudName}/video/upload`,
     apiKey: config.apiKey,

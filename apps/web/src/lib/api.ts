@@ -343,7 +343,6 @@ export type RecordingUpload = {
   public_id: string;
   overwrite: string;
   invalidate: string;
-  notification_url?: string;
 };
 
 export const getRecordingUploadSignature = (lectureId: string) =>
@@ -368,8 +367,6 @@ export function uploadRecordingToCloudinary(
     form.append("public_id", upload.public_id);
     form.append("overwrite", upload.overwrite);
     form.append("invalidate", upload.invalidate);
-    if (upload.notification_url)
-      form.append("notification_url", upload.notification_url);
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", upload.uploadUrl);

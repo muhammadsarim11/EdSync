@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CohortChatPanel } from "@/components/cohort-chat-panel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,11 @@ import {
   joinLiveClass,
   startLiveClass,
 } from "@/lib/api";
+import { formatMegabytes } from "@/lib/media";
+import {
+  isRecordingSupported,
+  useClassRecorder,
+} from "@/hooks/use-class-recorder";
 
 function errorMessage(err: unknown) {
   return err instanceof ApiError || err instanceof Error
@@ -47,8 +52,16 @@ export default function LiveClassPage() {
       queryClient.invalidateQueries({ queryKey: ["lecture", lectureId] }),
   });
   const join = useMutation({ mutationFn: () => joinLiveClass(lectureId) });
+  const recorder = useClassRecorder();
   const end = useMutation({
-    mutationFn: () => endLiveClass(lectureId),
+    // A running recording is finished first, then uploaded once the class
+    // has ended (the API refuses recording uploads while a class is live).
+    mutationFn: async () => {
+      const recording = await recorder.stop();
+      const result = await endLiveClass(lectureId);
+      if (recording) void recorder.upload(lectureId);
+      return result;
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["lecture", lectureId] });
       queryClient.invalidateQueries({ queryKey: ["lectures"] });
@@ -92,15 +105,23 @@ export default function LiveClassPage() {
           <h1 className="text-2xl font-semibold">{lecture.title}</h1>
         </div>
         {session?.isOwner && (
-          <Button
-            variant="destructive"
-            disabled={end.isPending}
-            onClick={() => end.mutate()}
-          >
-            {end.isPending ? "Ending…" : "End class"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <RecordButton recorder={recorder} />
+            <Button
+              variant="destructive"
+              disabled={end.isPending}
+              onClick={() => end.mutate()}
+            >
+              {end.isPending ? "Ending…" : "End class"}
+            </Button>
+          </div>
         )}
       </div>
+
+      <RecordingStatus
+        recorder={recorder}
+        onRetry={() => recorder.upload(lectureId)}
+      />
 
       {error && (
         <Alert variant="destructive">
@@ -157,5 +178,94 @@ function StartButton({
     <Button disabled={pending} onClick={onStart}>
       {pending ? "Starting…" : "Start class"}
     </Button>
+  );
+}
+
+type Recorder = ReturnType<typeof useClassRecorder>;
+
+function useElapsed(startedAt: number | null) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startedAt) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [startedAt]);
+  if (!startedAt) return "0:00";
+  const total = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+function RecordButton({ recorder }: { recorder: Recorder }) {
+  const elapsed = useElapsed(recorder.startedAt);
+  if (!isRecordingSupported()) return null;
+  if (recorder.state === "recording") {
+    return (
+      <Button variant="outline" onClick={() => void recorder.stop()}>
+        <span className="mr-1 inline-block size-2 animate-pulse rounded-full bg-red-600" />
+        Stop recording ({elapsed} · {formatMegabytes(recorder.bytes)})
+      </Button>
+    );
+  }
+  if (recorder.state === "idle") {
+    return (
+      <Button variant="outline" onClick={() => void recorder.start()}>
+        Record class
+      </Button>
+    );
+  }
+  return null;
+}
+
+function RecordingStatus({
+  recorder,
+  onRetry,
+}: {
+  recorder: Recorder;
+  onRetry: () => void;
+}) {
+  const messages: Partial<Record<Recorder["state"], string>> = {
+    recording:
+      "Recording this tab. Keep this tab open until you end the class; the recording uploads automatically after End class.",
+    stopped:
+      "Recording saved in this browser. It uploads automatically when you end the class - don't close this tab.",
+    uploading: `Uploading recording… ${recorder.progress}%. Don't close this tab.`,
+    uploaded:
+      "Recording uploaded. Students will see it on the lecture once Cloudinary finishes processing (a few minutes).",
+  };
+  const text = messages[recorder.state];
+
+  return (
+    <>
+      {recorder.notice && (
+        <Alert>
+          <AlertDescription>{recorder.notice}</AlertDescription>
+        </Alert>
+      )}
+      {text && (
+        <Alert>
+          <AlertDescription>{text}</AlertDescription>
+        </Alert>
+      )}
+      {recorder.error && (
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            <span>{recorder.error}</span>
+            {recorder.state === "failed" && (
+              <>
+                <Button size="sm" variant="outline" onClick={onRetry}>
+                  Retry upload
+                </Button>
+                <Button size="sm" variant="outline" onClick={recorder.download}>
+                  Download recording
+                </Button>
+              </>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }

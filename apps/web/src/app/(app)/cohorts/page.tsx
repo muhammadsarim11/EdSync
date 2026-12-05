@@ -3,6 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -207,6 +208,7 @@ function CreateCohortDialog() {
 
 export default function CohortsPage() {
   const { user } = useAuth();
+  const router = useRouter();
   const { data, isLoading } = useQuery({
     queryKey: ["cohorts"],
     queryFn: listCohorts,
@@ -248,11 +250,16 @@ export default function CohortsPage() {
               </TableHeader>
               <TableBody>
                 {cohorts.map((cohort) => (
-                  <TableRow key={cohort.id}>
+                  <TableRow
+                    key={cohort.id}
+                    className="cursor-pointer"
+                    onClick={() => router.push(`/cohorts/${cohort.id}`)}
+                  >
                     <TableCell className="font-medium">
                       <Link
                         href={`/cohorts/${cohort.id}`}
-                        className="hover:underline"
+                        className="text-primary underline-offset-4 hover:underline"
+                        onClick={(e) => e.stopPropagation()}
                       >
                         {cohort.title}
                       </Link>
